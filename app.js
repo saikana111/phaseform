@@ -1,4 +1,4 @@
-﻿import {recipes,study,synth,choices,recommend,sound} from './audio.js';
+﻿import {recipes,study,synth,choices,placements,handoffBar,recommend,sound} from './audio.js';
 import {additionalSteps,coaching,sources,sourceLinks} from './curriculum.js';
 import {practiceStudio,logAttempt} from './practice.js';
 import {controller} from './controller.js';
@@ -12,7 +12,7 @@ const bar=()=>240/tracks[0].bpm,total=()=>bar()*recipe.bars;
 function toast(s){$('status').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('status').textContent='',4500)}
 function cues(r,list=tracks){
  if(!r)return [null,null];
- return list.map((t,d)=>{const rows=choices(t,d,r);return (rows.find(v=>v.at===t.picks?.[r.id])??rows[0])?.at??null});
+ return placements(list,r)[0]?.rows.map(v=>v.at)??[null,null];
 }
 function stepData(){if(additionalSteps[recipe.id])return additionalSteps[recipe.id];
  const mid=recipe.bars/2,loop=recipe.id==='loop';
@@ -60,15 +60,16 @@ function library(){
 $('choose').onclick=$('library').onclick=library;$('studio').onclick=()=>window.scrollTo(0,0);$('close').onclick=()=>$('modal').close();
 $('play').onclick=()=>player?stop():play();$('reset').onclick=()=>seek(0);$('seek').oninput=e=>seek(Number(e.target.value));
 $('steps').onclick=e=>{const b=e.target.closest('[data-step]');if(b)seek(steps[Number(b.dataset.step)][0]*bar())};
-$('decks').onclick=e=>{const picker=e.target.closest('[data-cues]');if(picker){pickCue(Number(picker.dataset.cues));return}const b=e.target.closest('[data-grid]');if(!b)return;const d=Number(b.dataset.grid),t=tracks[d];dialog('Deck '+(d?'B':'A')+' beatgrid',`<p>Enter the BPM from Serato and the time of a confirmed phrase downbeat. Cue selection starts at this anchor.</p><form id="grid"><div class="gridfields"><label>Tempo (BPM)<input name="tempo" type="number" step=".01" min="40" max="300" value="${t.bpm}" required></label><label>Downbeat (seconds)<input name="phase" type="number" min="0" max="${t.duration}" step=".001" value="${t.phase.toFixed(3)}" required></label></div><button class="primary">Apply grid</button></form>`);
+$('decks').onclick=e=>{const picker=e.target.closest('[data-cues]');if(picker){pickCue(Number(picker.dataset.cues));return}const b=e.target.closest('[data-grid]');if(!b)return;const d=Number(b.dataset.grid),t=tracks[d];dialog('Deck '+(d?'B':'A')+' beatgrid',`<p>Enter the BPM from Serato and the time of a confirmed phrase downbeat. Cue selection starts at this anchor.</p><form id="grid"><div class="gridfields"><label>Tempo (BPM)<input name="tempo" type="number" step=".01" min="40" max="300" value="${t.bpm}" required></label><label>Downbeat (seconds)<input name="phase" type="number" min="0" max="${t.duration}" step=".001" value="${t.phase.toFixed(3)}" required></label></div><div class="gridtools"><button class="button" type="button" data-tempo=".5">Half BPM</button><button class="button" type="button" data-tempo="2">Double BPM</button><button class="button" type="button" data-nudge="-1">Earlier by 1 beat</button><button class="button" type="button" data-nudge="1">Later by 1 beat</button></div><div class="takebuttons"><button type="button" class="button" id="gridListen">Hear grid</button><button class="primary">Apply grid</button></div><p id="gridHint">Listen for the accented click on beat one. Compare four bars with the kick before applying.</p></form>`);
+ setupGridPreview($('grid'),t);
  $('grid').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target),next={...t,picks:{},bpm:Number(f.get('tempo')),phase:Number(f.get('phase'))};const proposed=[...tracks];proposed[d]=next;if(!cues(recipe,proposed).every(v=>v!==null)){toast('This grid leaves too little audio for the lesson. Choose an earlier anchor.');return}tracks[d]=next;pos=0;render();$('modal').close()}}
 $('modalBody').onclick=e=>{const b=e.target.closest('[data-recipe]');if(b){recipe=recipes[Number(b.dataset.recipe)];pos=0;render();$('modal').close()}};
 $('import').onclick=()=>{dialog('Import tracks','<p>Choose one or both audio files. Analysis runs on this computer. WAV and MP3 are supported in modern browsers.</p><form id="files">'+tracks.map((t,i)=>`<label class="upload"><strong>Deck ${i?'B · Incoming':'A · Outgoing'}</strong><small>Currently loaded · ${escape(t.name)}</small><input type="file" accept="audio/*,.wav,.mp3,.aiff,.flac" name="file${i}"></label>`).join('')+'<p role="status" id="loadmsg"></p><button class="primary" id="load">Analyze tracks</button></form>');
  $('files').onsubmit=async e=>{e.preventDefault();const form=e.target,files=[form.file0.files[0],form.file1.files[0]],msg=$('loadmsg');if(!files.some(Boolean)){msg.textContent='Choose at least one file.';return}
  const proposed=[...tracks];$('load').disabled=true;try{for(let i=0;i<2;i++){if(!files[i])continue;msg.textContent='Analyzing '+files[i].name+'…';const buf=await ctx.decodeAudioData(await files[i].arrayBuffer());proposed[i]=study(buf,files[i].name.replace(/\.[^.]+$/,''));proposed[i].file=files[i]}
  if(!form.isConnected||!$('modal').open)return;
- let r=recipes[recommend(proposed)];if(cues(r,proposed).includes(null))r=recipes.find(v=>!cues(v,proposed).includes(null));if(!r)throw Error('Choose tracks long enough for a five-bar lesson.');
- tracks.splice(0,2,...proposed);recipe=r;pos=0;render();$('modal').close();toast('Tracks ready · '+recipe.name)}catch(err){msg.textContent='Import failed. '+err.message}finally{form.querySelector('button').disabled=false}}
+ if(cues(recipe,proposed).includes(null))throw Error('This technique needs a longer passage. Choose longer tracks or select a shorter technique before importing.');
+ tracks.splice(0,2,...proposed);pos=0;render();$('modal').close();toast('Tracks ready · '+recipe.name)}catch(err){msg.textContent='Import failed. '+err.message}finally{form.querySelector('button').disabled=false}}
 };
 render();
 function downloadPractice(deck){
@@ -82,7 +83,7 @@ $('analysis').onclick=e=>{const b=e.target.closest('[data-wav]');if(b)downloadPr
 
 
 const practice=practiceStudio({ctx,getSession:()=>({plan,tracks,steps}),dialog,toast,escape});
-$('practice').onclick=practice.open;$('journal').onclick=practice.stats;
+$('highway').onclick=practice.highway;$('practice').onclick=practice.open;$('journal').onclick=practice.stats;
 $('research').onclick=()=>dialog('Research notebook','<p>These lessons adapt published DJ techniques to two-deck schranz practice. Bar counts, mixer curves and scoring targets are Phaseform exercises.</p>'+Object.entries(sources).map(([id,[publisher,title,url,note]])=>`<article class="lessoncard"><div class="eyebrow">${publisher.toUpperCase()}</div><h3>${title}</h3><p>${note}</p><div class="refs">${sourceLinks([id])}</div></article>`).join(''));
 let audition=null,auditionToken=0;
 function stopPreview(){auditionToken++;if(audition){try{audition.stop()}catch{}audition.disconnect();audition=null}}
@@ -150,3 +151,107 @@ $('launchDrill').onclick=()=>{
  $('modalBody').onkeydown=e=>{if(e.code==='Space'&&!e.repeat&&!launch.disabled){e.preventDefault();launch.click()}};
 };
 
+function setupGridPreview(form,track){
+ const tempo=form.elements.tempo,phase=form.elements.phase,listen=$('gridListen'),hint=$('gridHint');
+ let sounds=[],generation=0,running=false;
+ function clear(){
+  generation++;running=false;listen.textContent='Hear grid';
+  for(const node of sounds){node.onended=null;try{node.stop()}catch{}node.disconnect()}
+  sounds=[];
+ }
+ function update(){
+  clear();
+  const bpm=tempo.valueAsNumber,anchor=phase.valueAsNumber;
+  for(const b of form.querySelectorAll('[data-tempo]')){
+   const value=bpm*Number(b.dataset.tempo);b.disabled=!Number.isFinite(value)||value<40||value>300;
+  }
+  for(const b of form.querySelectorAll('[data-nudge]')){
+   const value=anchor+Number(b.dataset.nudge)*60/bpm;b.disabled=!Number.isFinite(value)||value<0||value>=track.duration;
+  }
+ }
+ form.addEventListener('input',update);
+ form.addEventListener('click',e=>{
+  if(e.target.dataset.tempo)tempo.value=Number((tempo.valueAsNumber*Number(e.target.dataset.tempo)).toFixed(2));
+  else if(e.target.dataset.nudge)phase.value=(phase.valueAsNumber+Number(e.target.dataset.nudge)*60/tempo.valueAsNumber).toFixed(3);
+  else return;
+  update();
+ });
+ listen.onclick=async()=>{
+  if(running){clear();return}
+  if(!form.reportValidity())return;
+  const beat=60/tempo.valueAsNumber,anchor=phase.valueAsNumber,duration=Math.min(16*beat,track.duration-anchor);
+  if(duration<=0){hint.textContent='Choose an anchor before the end of the audio.';return}
+  const token=++generation;running=true;listen.textContent='Stop grid';
+  try{
+   await ctx.resume();if(token!==generation||!form.isConnected||!$('modal').open)return;
+   const start=ctx.currentTime+.05,source=ctx.createBufferSource(),gain=ctx.createGain();
+   source.buffer=track.buffer;gain.gain.value=.62;source.connect(gain).connect(ctx.destination);
+   sounds.push(source);source.onended=clear;source.start(start,anchor,duration);
+   for(let i=0;i<16&&i*beat<duration;i++){
+    const click=ctx.createOscillator(),level=ctx.createGain(),at=start+i*beat;
+    click.frequency.value=i%4?850:1400;level.gain.setValueAtTime(i%4?.12:.2,at);
+    level.gain.exponentialRampToValueAtTime(.001,at+.045);click.connect(level).connect(ctx.destination);
+    sounds.push(click);click.start(at);click.stop(at+.05);
+   }
+  }catch(e){clear();hint.textContent='Grid preview failed. '+e.message}
+ };
+ $('modal').addEventListener('close',clear,{once:true});update();
+}
+$('compare').onclick=()=>{
+ const pairs=placements(tracks,recipe),point=handoffBar(recipe),lead=Math.max(0,point-2);
+ let playing=null,timer=0,generation=0;
+ const rows=pairs.map((p,i)=>{
+  const [a,b]=p.rows,loop=recipe.id==='loop';
+  const lift=b.rise>.35?'B’s measured low end rises at the handoff.':b.rise<-.25?'B’s measured low end falls at the handoff.':'B’s measured low end stays fairly even at the handoff.';
+  const reasons={
+   trade:'Compare the final exchange here. The full reference also plays the earlier replies on bars five and nine.',
+   cut:'Listen across the cut for a change in kick weight.',
+   drop:b.rise>.35?'Count the eight-bar lead-in and check whether the rise sounds like a kick return.':'The analysis found no strong rise here. Check by ear for a musical accent on bar nine.',
+   swap:'Listen through the exchange for either two competing kicks or a gap.',
+   loop:'A repeats its first bar. Listen for a clean seam under B’s percussion.',
+   filter:'Follow A’s kick thinning out as B takes over the low end.',
+   bridge:'Check whether B’s drums have room underneath A during the overlap.'
+  };
+  return `<article class="lessoncard"><span class="eyebrow">${i?'ALTERNATIVE':'CURRENT PLACEMENT'}</span><h3>A bar ${a.bar} → B bar ${b.bar}</h3><p>Launch B at ${stamp(b.at)} as A reaches ${stamp(a.at)}. At the handoff, ${loop?'A is looping bar '+a.bar:'A reaches bar '+(a.bar+point)} and B reaches bar ${b.bar+point}.</p><p>${lift} ${reasons[recipe.id]}</p><div class="takebuttons"><button class="button" data-hear="${i}">Hear handoff</button>${i?'<button class="primary" data-use="1">Use this placement</button>':''}</div></article>`;
+ });
+ dialog(recipe.name+' · Compare handoffs',`<p>${coaching[recipe.id].listen} Each excerpt starts two bars before the handoff and uses the same mixer moves.</p>${rows.join('')}${pairs.length===1?'<p>This pair has one complete placement for the lesson.</p>':''}<p role="status" id="compareStatus"></p>`);
+ const box=$('modalBody'),status=$('compareStatus');
+ function silence(){
+  generation++;clearTimeout(timer);if(playing){playing.stop();playing=null}
+  for(const button of box.querySelectorAll('[data-hear]'))button.textContent='Hear handoff';
+ }
+ $('modal').addEventListener('close',silence,{once:true});
+ for(const button of box.querySelectorAll('[data-hear]'))button.onclick=async()=>{
+  const toggle=button.textContent==='Stop excerpt';silence();status.textContent='';if(toggle)return;
+  const id=generation;try{await ctx.resume();if(id!==generation||!button.isConnected||!$('modal').open)return;
+   const p=pairs[Number(button.dataset.hear)],duration=(Math.min(recipe.bars,point+2)-lead)*bar();
+   playing=sound(ctx,tracks,{...recipe,cues:p.rows.map(row=>row.at)},lead*bar(),{duration});
+   button.textContent='Stop excerpt';status.textContent='Playing from lesson bar '+(lead+1)+' · handoff on bar '+(point+1);
+   timer=setTimeout(()=>{silence();status.textContent='Excerpt complete.'},(duration+.08)*1000);
+  }catch(e){silence();status.textContent='Preview failed. '+e.message}
+ };
+ const use=box.querySelector('[data-use]');if(use)use.onclick=()=>{
+  silence();pairs[1].rows.forEach((row,d)=>{tracks[d].picks={...tracks[d].picks,[recipe.id]:row.at}});
+  pos=0;render();$('modal').close();toast('Placement updated for '+recipe.name);
+ };
+};
+$('reference').onclick=()=>{
+ const selected={...plan,cues:[...plan.cues]},pair=[...tracks],rate=pair[0].bpm/pair[1].bpm;
+ dialog('Generate reference mix',`<h3>${selected.name}</h3><p>${escape(pair[0].name)} from ${stamp(selected.cues[0])} → ${escape(pair[1].name)} from ${stamp(selected.cues[1])}. The render follows the lesson’s ${selected.bars} bars of fader, filter and EQ movements at ${pair[0].bpm} BPM.</p><label><input id="lockPitch" type="checkbox" checked> Preserve B’s pitch while matching tempo</label><p>B tempo adjustment · ${((rate-1)*100).toFixed(2)}%. Key lock uses Rubber Band through local FFmpeg. With key lock off, pitch follows playback speed.</p><button class="primary" id="generate">Render mix</button><p role="status" id="renderState"></p><div id="renderResult"></div>`);
+ let url=null,cancel=null;
+ function clear(){const player=$('renderResult')?.querySelector('audio');if(player)player.pause();if(url){URL.revokeObjectURL(url);url=null}}
+ $('modal').addEventListener('close',()=>{cancel?.abort();clear()},{once:true});
+ const button=$('generate'),lock=$('lockPitch'),status=$('renderState'),result=$('renderResult');
+ lock.onchange=()=>{clear();result.replaceChildren();status.textContent=''};
+ button.onclick=async()=>{
+  clear();cancel=new AbortController();button.disabled=true;lock.disabled=true;result.replaceChildren();status.textContent='Rendering the transition…';
+  try{
+   const {renderReference,waveBlob}=await import('./reference.js');
+   const {buffer,trim}=await renderReference(pair,selected,lock.checked,cancel.signal);
+   if(!button.isConnected||!$('modal').open)return;
+   url=URL.createObjectURL(waveBlob(buffer));const audio=document.createElement('audio'),download=document.createElement('a');
+   audio.controls=true;audio.src=url;audio.style.width='100%';download.textContent='Download stereo WAV';download.href=url;download.className='button';download.download=selected.name+' - '+pair[0].name+' to '+pair[1].name+'.wav';
+   result.append(audio,download);status.textContent='Ready · 48 kHz stereo · '+buffer.duration.toFixed(1)+' s · B trim '+trim.toFixed(1)+' dB';
+  }catch(e){if(!cancel.signal.aborted)status.textContent=e.message}finally{button.disabled=false;lock.disabled=false}
+ };
+};

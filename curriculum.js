@@ -32,3 +32,17 @@ export const additionalSteps={
 };
 export function sourceLinks(ids){return ids.map(id=>{const [publisher,title,url]=sources[id];return `<a href="${url}" rel="noreferrer" target="_blank">${publisher} · ${title} ↗</a>`}).join(' ')}
 sources.midi=['AlphaTheta','DDJ-FLX4 MIDI message list','https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX4/DDJ-FLX4_MIDI_message_List_E1.pdf','The practice mixer reads channel fader and LOW EQ movements from decks 1 and 2, plus deck 1 CFX for the high-pass lesson. Connect from the practice window.'];
+additionalRecipes.push({id:'drop',name:'Drop swap',level:'Advanced',bars:9,description:'Launch B eight bars ahead of a possible kick return. Bring in its percussion, then exchange basslines on bar nine.'});
+additionalSteps.drop=[
+ [0,'Launch the lead-in','B · PLAY + FADER','Start B eight bars before the handoff with its LOW fully down. Fade its percussion in.',['bplay','bfader']],
+ [4,'Count the last four bars','B · CHANNEL FADER','Bring B to matched level before bar nine. Keep A’s kick underneath.',['bfader']],
+ [8,'Land the kick return','A + B · LOW EQ','Pull A’s LOW down and restore B’s LOW to noon on beat one. Close A’s channel over the remaining beats.',['alow','blow','afader']]];
+coaching.drop={listen:'Follow B’s percussion into bar nine. Listen for a kick returning on the exchange and a clear first downbeat.',repair:'If B’s return lands a phrase early or feels flat, audition the alternative handoff and count back eight bars from the return.',refs:['phrase','bass','genre']};
+additionalRecipes.push({id:'trade',name:'Back-and-forth bass exchange',level:'Advanced',bars:16,description:'Keep both percussion layers running and trade the kick B → A → B every four bars before retiring A.'});
+additionalSteps.trade=[
+ [0,'Introduce B’s percussion','B · PLAY + FADER','Start B with LOW fully down. Bring its channel up across three bars while A keeps the kick.',['bplay','bfader']],
+ [4,'Give B the kick','A + B · LOW EQ','At bar five cut A’s LOW and restore B’s LOW to noon together. Leave both channels open.',['alow','blow']],
+ [8,'Answer with A','A + B · LOW EQ','On bar nine reverse the knobs. A returns to noon and B is cut. Listen for the original kick coming back.',['alow','blow']],
+ [12,'Return to B','A + B · LOW EQ','Exchange the LOW knobs again. B now carries the kick through the end.',['alow','blow']],
+ [15,'Finish on B','A · CHANNEL FADER','Finish fading A out, leaving B at matched level.',['afader']]];
+coaching.trade={listen:'Follow the kick changing identity at bars five, nine and thirteen while the hats continue across all three exchanges.',repair:'If the answer disappears, solo the responding deck at that bar. A breakdown there can leave an empty downbeat even when the knob timing is right.',refs:['bass','phrase','genre']};

@@ -106,6 +106,12 @@ export function recommend(tracks){
 export function mixShape(id,bars){
  const end=bars;
  if(id==='cut')return {a:[[0,.82],[end-1,.82],[end-.97,0]],b:[[0,0],[end-1,0],[end-.97,.82]],al:[[0,0]],bl:[[0,0]]};
+ if(id==='trade')return {
+  a:[[0,.82],[12,.82],[15,0]],b:[[0,0],[3,.82]],
+  al:[[0,0],[4,0],[4.15,-30],[8,-30],[8.15,0],[12,0],[12.15,-30]],
+  bl:[[0,-30],[4,-30],[4.15,0],[8,0],[8.15,-30],[12,-30],[12.15,0]]
+ };
+ if(id==='drop')return {a:[[0,.82],[8,.82],[8.75,0]],b:[[0,0],[7,.82]],al:[[0,0],[8,0],[8.12,-30]],bl:[[0,-30],[8,-30],[8.12,0]]};
  if(id==='bridge')return {a:[[0,.82],[4,.82],[7,0]],b:[[0,0],[4,.82]],al:[[0,0]],bl:[[0,0]]};
  if(id==='filter')return {a:[[0,.82],[4,.82],[7,0]],b:[[0,0],[4,.82]],al:[[0,0]],bl:[[0,-30],[4,-30],[4.22,0]],hp:[[0,0],[2,0],[4,.72],[7,.72],[7.22,0]]};
  const mid=end/2;
@@ -132,10 +138,10 @@ export function sound(ctx,tracks,plan,offset,options={}){
   eq.type='lowshelf';eq.frequency.value=190;src.connect(eq);
   if(!d){const hp=ctx.createBiquadFilter();hp.type='highpass';hp.Q.value=.7;eq.connect(hp).connect(gain);params.hp=hp.frequency}
   else eq.connect(gain);
-  gain.connect(out);params[d?'b':'a']=gain.gain;params[d?'bl':'al']=eq.gain;
+  const trim=ctx.createGain();trim.gain.value=d?(options.incomingTrim??1):1;gain.connect(trim).connect(out);params[d?'b':'a']=gain.gain;params[d?'bl':'al']=eq.gain;
   const looping=!d&&plan.id==='loop',start=plan.cues[d],local=offset*src.playbackRate.value;
   if(looping){src.loop=true;src.loopStart=start;src.loopEnd=start+bar}
-  src.start(when,start+(looping?local%bar:local));src.stop(when+plan.bars*bar-offset);nodes.push(src);
+  src.start(when,start+(looping?local%bar:local));src.stop(when+Math.min(options.duration??Infinity,plan.bars*bar-offset));nodes.push(src);
  }
  for(const [key,param] of Object.entries(params)){
   const points=shape[key]??[[0,0]];
@@ -146,4 +152,70 @@ export function sound(ctx,tracks,plan,offset,options={}){
   }
  }
  return {when,set,stop(){for(const s of nodes){try{s.stop()}catch{}s.disconnect()}out.disconnect()}};
+}
+export const handoffBar=r=>r.id==='trade'?12:r.id==='drop'?8:r.id==='cut'?4:r.bars/2;
+
+function passageProfiles(track,deck,recipe){
+ const bar=240/track.bpm,rows=segments(track),barCount=Math.ceil((track.duration-track.phase)/bar);
+ const scale=rows.map(r=>r.bass).sort((a,b)=>a-b)[Math.floor(rows.length*.75)]||.001;
+ const levels=Array.from({length:barCount},(_,i)=>average(track,track.bass,track.phase+i*bar,bar)/scale);
+ const atHandoff=handoffBar(recipe);
+ return choices(track,deck,recipe).map(row=>{
+  const first=row.bar-1,loop=!deck&&recipe.id==='loop';
+  const curve=Array.from({length:recipe.bars},(_,i)=>Math.min(2,levels[first+(loop?0:i)]??0));
+  const before=curve[atHandoff-1],after=curve[atHandoff];
+  const rise=after-before;
+  const seam=loop?Math.abs(average(track,track.bass,row.at,bar/4)-average(track,track.bass,row.at+bar*.75,bar/4))/scale:0;
+  return {...row,curve,rise,seam};
+ });
+}
+export function placements(tracks,recipe){
+ const profiles=tracks.map((t,d)=>passageProfiles(t,d,recipe));
+ if(profiles.some(p=>!p.length))return [];
+ const point=handoffBar(recipe);
+ function evaluate(a,b){
+  let before=0,after=0,overlap=0,gap=0,variation=0;
+  for(let i=0;i<recipe.bars;i++){
+   const av=a.curve[i],bv=b.curve[i];
+   if(i<point)before+=av/point;else after+=bv/(recipe.bars-point);
+   overlap+=Math.min(av,bv)/recipe.bars;gap+=Math.max(0,.6-Math.max(av,bv))/recipe.bars;
+   if(i)variation+=(Math.abs(av-a.curve[i-1])+Math.abs(bv-b.curve[i-1]))/recipe.bars;
+  }
+  let fit=before*.25+after*.45-gap;
+  switch(recipe.id){
+   case 'trade':{
+    const active=[...a.curve.slice(0,4),...b.curve.slice(4,8),...a.curve.slice(8,12),...b.curve.slice(12,16)];
+    fit+=Math.min(...active)*1.2+(b.curve[4]+a.curve[8]+b.curve[12])/6-variation*.3;break;
+   }
+   case 'drop':fit+=b.rise*1.8-Math.max(0,a.rise)*.6;break;
+   case 'cut':fit-=Math.abs(a.curve[point-1]-b.curve[point])*.7;break;
+   case 'bridge':fit+=Math.max(0,b.curve[0]-a.curve[0])*.7-overlap*.5;break;
+   case 'loop':fit-=a.seam*.7;break;
+   case 'filter':fit+=Math.min(before,after)*.3-variation*.25;break;
+   default:fit-=variation*.7+overlap*.2;
+  }
+  return {rows:[a,b],score:fit+.18*(a.score+b.score),before,after,variation};
+ }
+ const locked=profiles.map((p,d)=>p.find(x=>x.at===tracks[d].picks?.[recipe.id]));
+ let first=null;
+ for(const a of profiles[0]){
+  if(locked[0]&&locked[0]!==a)continue;
+  for(const b of profiles[1]){
+   if(locked[1]&&locked[1]!==b)continue;
+   const pair=evaluate(a,b);
+   if(!first||pair.score>first.score)first=pair;
+  }
+ }
+ // Prefer a different audible passage to a numerically adjacent copy of the same loop.
+ function contrast(p){
+  let difference=0;
+  for(let d=0;d<2;d++)for(let i=0;i<recipe.bars;i++)difference+=Math.abs(first.rows[d].curve[i]-p.rows[d].curve[i])/(2*recipe.bars);
+  return p.score+Math.min(.8,difference)*.9;
+ }
+ let alternative=null,best=-Infinity;
+ for(const a of profiles[0])for(const b of profiles[1]){
+  if(a===first.rows[0]&&b===first.rows[1])continue;
+  const p=evaluate(a,b),score=contrast(p);if(score>best){best=score;alternative=p}
+ }
+ return alternative?[first,alternative]:[first];
 }
